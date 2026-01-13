@@ -11,7 +11,7 @@ object MiddlwaresSpec extends ZIOSpecDefault {
         suite("middleware concatenation")(
             // Test multiple middlewares follows zio docs: https://ziohttp.com/reference/aop/middleware/#attaching-multiple-middlewares
             // routes @@ (f1 ++ f2 ++ f3) => The f1 ++ f2 ++ f3 applies from left to right with f1 first followed by others, like this: f3(f2(f1(routes)))
-            test("should follow ordering from zio docs") {
+            test("should follow ordering from zio docs using ++ operator") {
                 for {
                     // List references to track middleware order and duration of middlewares
                     middlewareOrderRef <- Ref.make(List.empty[String])
@@ -57,12 +57,54 @@ object MiddlwaresSpec extends ZIOSpecDefault {
 
                     // Question: Does the above imply routes @@ (f1 ++ f2 ++ f3) => f1(f2(f3(routes))) or am I parsing the docs wrong?
                 )
+            },
+
+            test("should follow ordering from zio docs using @@ operator") {
+                for {
+                    // List references to track middleware order and duration of middlewares
+                    middlewareOrderRef <- Ref.make(List.empty[String])
+                    middlewareDurationRef <- Ref.make(List.empty[(String, Long)])
+
+                    // Create example middlewares
+                    middleware1 = createOrderedTestMiddleware(name = "f1", middlewareOrderRef = middlewareOrderRef, middlewareDurationRef = middlewareDurationRef)
+                    middleware2 = createOrderedTestMiddleware(name = "f2", middlewareOrderRef = middlewareOrderRef, middlewareDurationRef = middlewareDurationRef)
+                    middleware3 = createOrderedTestMiddleware(name = "f3", middlewareOrderRef = middlewareOrderRef, middlewareDurationRef = middlewareDurationRef)
+
+                    // Create app and process request with multiple middlewares
+                    app = testRoutes @@ middleware1 @@ middleware2 @@ middleware3
+                    testRequest = Request.get("/test")
+                    _ <- app.runZIO(testRequest)
+
+                    // Get final middleware order and middleware durations
+                    finalMiddlewareOrder <- middlewareOrderRef.get
+                    finalMiddlewareDurations <- middlewareDurationRef.get
+
+                    // Expected middleware order and durations
+                    expectedMiddlewareOrder = List(
+                        "f3-start",
+                        "f2-start",
+                        "f1-start",
+                        "f1-end",
+                        "f2-end",
+                        "f3-end"
+                    )
+
+                    expectedMiddlewareDurations = List(
+                        ("f1-end", 1000L),
+                        ("f2-end", 2000L),
+                        ("f3-end", 3000L)
+                    )
+                } yield assertTrue(
+                    // This test PASSES
+                    finalMiddlewareOrder == expectedMiddlewareOrder,
+                    finalMiddlewareDurations == expectedMiddlewareDurations
+                )
             }
         )
     )
 
     /**
-      * Create a smaple test route that responds with a 200 OK status.
+      * Create a sample test route that responds with a 200 OK status.
       */
     private val testRoutes: Routes[Any, Nothing] =
         Routes(
